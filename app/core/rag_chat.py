@@ -22,7 +22,9 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 
 logger = get_logger("rag_chat")
 
-CONFIDENCE_THRESHOLD = 0.05
+# With RRF (K=60), max score is ~0.032. We set threshold to 0.01 to ensure
+# we only filter out truly irrelevant chunks (e.g. ones that didn't rank well in either).
+CONFIDENCE_THRESHOLD = 0.01
 MAX_IMAGE_SOURCES = 3   # max number of image thumbnails sent to Gemini
 
 

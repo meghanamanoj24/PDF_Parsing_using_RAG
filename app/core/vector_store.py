@@ -19,13 +19,19 @@ import hashlib
 import numpy as np
 import faiss
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
+from rank_bm25 import BM25Okapi
 
 from app.config import STORAGE_DIR, EMBEDDING_DIM
 from app.core.embeddings import embed_text, embed_image
 from app.core.logger import get_logger, log_stage
 
 logger = get_logger("vector_store")
+
+
+# ── Global Cache for BM25 Indexes ─────────────────────────────────────────────
+# Rebuilding BM25 from JSON takes milliseconds, but caching avoids doing it per-query.
+_bm25_cache: Dict[str, BM25Okapi] = {}
 
 
 # ── Per-document helpers ──────────────────────────────────────────────────────
@@ -43,17 +49,34 @@ def _meta_path(file_hash: str) -> Path:
     return _doc_dir(file_hash) / "metadata.json"
 
 
-def _load_doc_index(file_hash: str) -> Tuple[faiss.IndexFlatIP, Dict]:
-    """Load a per-document FAISS index and its metadata."""
+def _load_doc_index(file_hash: str) -> Tuple[faiss.IndexFlatIP, Dict, Optional[BM25Okapi]]:
+    """Load a per-document FAISS index, metadata, and BM25 index."""
     idx_path = _index_path(file_hash)
     meta_path = _meta_path(file_hash)
+    
     if idx_path.exists() and meta_path.exists():
         index = faiss.read_index(str(idx_path))
         with open(meta_path, "r", encoding="utf-8") as f:
             meta = json.load(f)
-        return index, meta
+            
+        # Build or fetch BM25 index
+        if file_hash not in _bm25_cache:
+            corpus = []
+            for chunk in meta.get("chunks", []):
+                # Only index text for BM25
+                text = chunk.get("content", "")
+                if chunk.get("content_type") == "image":
+                    text = chunk.get("caption", "")
+                corpus.append(text.lower().split())
+            if corpus:
+                _bm25_cache[file_hash] = BM25Okapi(corpus)
+            else:
+                _bm25_cache[file_hash] = None
+                
+        return index, meta, _bm25_cache[file_hash]
+        
     # Empty index
-    return faiss.IndexFlatIP(EMBEDDING_DIM), {"document": {}, "chunks": []}
+    return faiss.IndexFlatIP(EMBEDDING_DIM), {"document": {}, "chunks": []}, None
 
 
 def _save_doc_index(
@@ -67,6 +90,8 @@ def _save_doc_index(
     faiss.write_index(index, str(_index_path(file_hash)))
     with open(_meta_path(file_hash), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
+    # Clear cache so it rebuilds on next load
+    _bm25_cache.pop(file_hash, None)
 
 
 def _all_hashes() -> List[str]:
@@ -101,7 +126,7 @@ def is_duplicate(file_hash: str) -> Optional[str]:
 
 def add_document(document_name: str, file_hash: str, doc_metadata: Dict) -> None:
     """Register a document's metadata before adding its chunks."""
-    _, meta = _load_doc_index(file_hash)
+    _, meta, _ = _load_doc_index(file_hash)
     meta["document"] = {"document_name": document_name, "file_hash": file_hash, **doc_metadata}
     _save_doc_index(file_hash, faiss.IndexFlatIP(EMBEDDING_DIM), meta)
 
@@ -112,7 +137,7 @@ def add_chunks(chunks: List[Dict], file_hash: str) -> None:
         return
 
     with log_stage(logger, f"add_chunks(hash={file_hash[:8]}…)"):
-        index, meta = _load_doc_index(file_hash)
+        index, meta, _ = _load_doc_index(file_hash)
 
         vectors = []
         for chunk in chunks:
@@ -149,6 +174,7 @@ def delete_document(document_name: str) -> None:
         dup = is_duplicate(h)
         if dup == document_name:
             shutil.rmtree(_doc_dir(h), ignore_errors=True)
+            _bm25_cache.pop(h, None)
             logger.info(f"Deleted document '{document_name}' (hash={h[:8]}…).")
             return
     logger.warning(f"delete_document: '{document_name}' not found.")
@@ -175,25 +201,26 @@ def search(
     document_filter: Optional[str] = None,
 ) -> List[Dict]:
     """
-    Embed *query* with CLIP and retrieve the top-K most similar chunks.
+    Hybrid Search: Combines FAISS Dense Search and BM25 Sparse Search using RRF.
 
-    If *document_filter* is set, only that document's index is searched.
-    Otherwise all per-document indexes are merged for a cross-document search.
-
-    Returns chunks sorted by descending similarity score.
+    Returns chunks sorted by descending RRF score.
     """
-    with log_stage(logger, "search"):
+    with log_stage(logger, "hybrid_search"):
         query_vector = embed_text(query)
         query_np = np.array([query_vector], dtype=np.float32)
+        query_tokens = query.lower().split()
 
         all_hashes = _all_hashes()
         if not all_hashes:
             return []
 
-        results: List[Dict] = []
+        # RRF settings
+        RRF_K = 60
+        rrf_scores: Dict[str, float] = {}
+        chunk_lookup: Dict[str, Dict] = {}
 
         for h in all_hashes:
-            index, meta = _load_doc_index(h)
+            index, meta, bm25 = _load_doc_index(h)
             if index.ntotal == 0:
                 continue
 
@@ -201,15 +228,41 @@ def search(
             if document_filter and doc_name != document_filter:
                 continue
 
-            k = min(top_k, index.ntotal)
+            k = min(top_k * 2, index.ntotal)  # Fetch more for better RRF merge
+            
+            # 1. FAISS Dense Search
             scores, indices = index.search(query_np, k)
-
-            for score, idx in zip(scores[0], indices[0]):
+            for rank, (score, idx) in enumerate(zip(scores[0], indices[0])):
                 if idx == -1:
                     continue
                 chunk = meta["chunks"][idx]
-                results.append({**chunk, "score": float(score)})
+                cid = chunk["chunk_id"]
+                chunk_lookup[cid] = chunk
+                
+                # RRF calculation for dense
+                rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (RRF_K + rank + 1))
 
-        # Sort by score descending and return top-K
+            # 2. BM25 Sparse Search
+            if bm25:
+                bm25_scores = bm25.get_scores(query_tokens)
+                # Get top K indices sorted by BM25 score
+                top_sparse_idx = np.argsort(bm25_scores)[::-1][:k]
+                
+                for rank, idx in enumerate(top_sparse_idx):
+                    if bm25_scores[idx] <= 0:
+                        break
+                    chunk = meta["chunks"][idx]
+                    cid = chunk["chunk_id"]
+                    chunk_lookup[cid] = chunk
+                    
+                    # RRF calculation for sparse
+                    rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (RRF_K + rank + 1))
+
+        # Reconstruct results and sort by RRF
+        results = []
+        for cid, rrf_score in rrf_scores.items():
+            chunk = chunk_lookup[cid]
+            results.append({**chunk, "score": float(rrf_score)})
+
         results.sort(key=lambda x: x["score"], reverse=True)
         return results[:top_k]
