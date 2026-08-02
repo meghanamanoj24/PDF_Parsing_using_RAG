@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat — Document Intelligence</title>
+  <meta name="description" content="Ask questions about your indexed PDF documents using AI-powered RAG retrieval.">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="page-wrapper" style="height:100vh;">
+
+    <!-- Header -->
+    <header class="site-header">
+      <a class="logo" href="/">
+        <span class="logo-icon">🧠</span>
+        <span class="logo-text">DocIntel</span>
+        <span class="logo-badge">RAG</span>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="/">
+          <span>📂</span> Documents
+        </a>
+        <a class="nav-link active" href="/chat">
+          <span>💬</span> Chat
+        </a>
+      </nav>
+    </header>
+
+    <!-- Chat Layout -->
+    <div class="chat-layout">
+
+      <!-- Chat Header -->
+      <div class="chat-header">
+        <div class="chat-header-left">
+          <div class="chat-title">Chat with your Documents</div>
+          <div class="chat-subtitle" id="chat-subtitle">Loading documents…</div>
+        </div>
+        <div class="chat-controls">
+          <select class="filter-select" id="doc-filter" aria-label="Filter by document">
+            <option value="">All documents</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="toggle-stream-btn" title="Toggle streaming mode">
+            ⚡ Stream
+          </button>
+          <button class="btn btn-ghost btn-sm" id="clear-history-btn" title="Clear chat history">
+            🗑️ Clear
+          </button>
+        </div>
+      </div>
+
+      <!-- Messages Area -->
+      <div class="messages-area" id="messages-area">
+        <!-- Welcome screen shown when no messages yet -->
+        <div class="chat-welcome" id="welcome-screen">
+          <div class="welcome-icon">🔍</div>
+          <div class="welcome-title">Ask anything about your documents</div>
+          <div class="welcome-sub">I'll retrieve the most relevant passages and cite their sources.</div>
+          <div class="welcome-suggestions" id="suggestions">
+            <div class="suggestion-chip" onclick="useSuggestion(this)">What is this document about?</div>
+            <div class="suggestion-chip" onclick="useSuggestion(this)">Summarize the key points</div>
+            <div class="suggestion-chip" onclick="useSuggestion(this)">What are the main conclusions?</div>
+            <div class="suggestion-chip" onclick="useSuggestion(this)">List any recommendations</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chat Input -->
+      <div class="chat-input-area">
+        <div class="chat-input-row">
+          <textarea
+            id="query-input"
+            placeholder="Ask a question about your documents…"
+            rows="1"
+            aria-label="Chat input"
+          ></textarea>
+          <button class="send-btn" id="send-btn" disabled aria-label="Send message">
+            <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+          </button>
+        </div>
+        <div class="chat-hint">
+          <span id="mode-hint">Standard mode — full response on submit</span>
+          &nbsp;·&nbsp; Press <kbd style="font-size:11px; padding:1px 5px; background:var(--bg-hover); border-radius:4px; border:1px solid var(--border);">Enter</kbd> to send, <kbd style="font-size:11px; padding:1px 5px; background:var(--bg-hover); border-radius:4px; border:1px solid var(--border);">Shift+Enter</kbd> for new line
+        </div>
+      </div>
+    </div><!-- end chat-layout -->
+
+  </div><!-- end page-wrapper -->
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script>
+    // ── State ────────────────────────────────────────────────
+    const SESSION_ID    = 'session_' + Math.random().toString(36).slice(2, 9);
+    let streamingMode   = false;
+    let isLoading       = false;
+    let documents       = {};
+
+    // ── DOM References ───────────────────────────────────────
+    const messagesArea   = document.getElementById('messages-area');
+    const welcomeScreen  = document.getElementById('welcome-screen');
+    const queryInput     = document.getElementById('query-input');
+    const sendBtn        = document.getElementById('send-btn');
+    const docFilter      = document.getElementById('doc-filter');
+    const toggleStreamBtn= document.getElementById('toggle-stream-btn');
+    const clearHistoryBtn= document.getElementById('clear-history-btn');
+    const modeHint       = document.getElementById('mode-hint');
+
+    // ── Toast ────────────────────────────────────────────────
+    function showToast(message, type = 'success') {
+      const c = document.getElementById('toast-container');
+      const t = document.createElement('div');
+      t.className = `toast ${type}`;
+      t.innerHTML = `<span>${type === 'success' ? '✅' : '❌'}</span><span>${message}</span>`;
+      c.appendChild(t);
+      setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity 0.3s'; setTimeout(() => t.remove(), 300); }, 3000);
+    }
+
+    // ── Load Documents ───────────────────────────────────────
+    async function loadDocuments() {
+      try {
+        const res = await fetch('/api/documents/');
+        documents  = await res.json();
+        const entries = Object.entries(documents);
+        const subtitle = document.getElementById('chat-subtitle');
+
+        if (entries.length === 0) {
+          subtitle.textContent = 'No documents indexed — go upload some PDFs first';
+          sendBtn.disabled = true;
+        } else {
+          subtitle.textContent = `${entries.length} document${entries.length !== 1 ? 's' : ''} indexed`;
+          sendBtn.disabled = false;
+          entries.forEach(([name]) => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name.length > 40 ? name.slice(0, 40) + '…' : name;
+            docFilter.appendChild(opt);
+          });
+        }
+      } catch {
+        document.getElementById('chat-subtitle').textContent = 'Could not load documents';
+      }
+    }
+
+    // ── Auto-grow textarea ───────────────────────────────────
+    queryInput.addEventListener('input', () => {
+      queryInput.style.height = 'auto';
+      queryInput.style.height = Math.min(queryInput.scrollHeight, 120) + 'px';
+    });
+
+    // ── Send on Enter (Shift+Enter = newline) ────────────────
+    queryInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        if (!isLoading && queryInput.value.trim()) sendMessage();
+      }
+    });
+
+    sendBtn.addEventListener('click', () => {
+      if (!isLoading && queryInput.value.trim()) sendMessage();
+    });
+
+    // ── Suggestion chips ─────────────────────────────────────
+    function useSuggestion(el) {
+      queryInput.value = el.textContent;
+      queryInput.dispatchEvent(new Event('input'));
+      sendMessage();
+    }
+
+    // ── Toggle Streaming Mode ────────────────────────────────
+    toggleStreamBtn.addEventListener('click', () => {
+      streamingMode = !streamingMode;
+      toggleStreamBtn.style.background = streamingMode ? 'var(--accent-glow)' : '';
+      toggleStreamBtn.style.color      = streamingMode ? 'var(--accent-light)' : '';
+      toggleStreamBtn.style.border     = streamingMode ? '1px solid rgba(108,99,255,0.3)' : '';
+      modeHint.textContent = streamingMode
+        ? '⚡ Streaming mode — tokens appear as they are generated'
+        : 'Standard mode — full response on submit';
+    });
+
+    // ── Clear History ────────────────────────────────────────
+    clearHistoryBtn.addEventListener('click', async () => {
+      if (!confirm('Clear all messages in this session?')) return;
+      await fetch(`/api/chat/history?session_id=${SESSION_ID}`, { method: 'DELETE' });
+      // Remove all message rows but keep welcome screen
+      document.querySelectorAll('.message-row').forEach(el => el.remove());
+      welcomeScreen.style.display = 'flex';
+      showToast('Chat history cleared.');
+    });
+
+    // ── Helpers ──────────────────────────────────────────────
+    function formatTime(date) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    function confidenceBadge(score, lowConf) {
+      if (lowConf || score < 0.05) return `<span class="confidence-badge low">⚠️ Low confidence (${(score*100).toFixed(1)}%)</span>`;
+      if (score < 0.2)             return `<span class="confidence-badge medium">⚡ Medium confidence (${(score*100).toFixed(1)}%)</span>`;
+      return                              `<span class="confidence-badge high">✅ High confidence (${(score*100).toFixed(1)}%)</span>`;
+    }
+
+    function buildSourcesAccordion(sources) {
+      if (!sources || sources.length === 0) return '';
+      const items = sources.map((s, i) => {
+        const ctype = s.content_type || 'text';
+        let typeLabel = '';
+        if (ctype === 'image')         typeLabel = '<span class="source-type-badge image">🖼 Image</span>';
+        else if (ctype === 'ocr_text') typeLabel = '<span class="source-type-badge ocr">🔍 OCR</span>';
+        else if (ctype === 'image_caption') typeLabel = '<span class="source-type-badge caption">📝 Caption</span>';
+
+        let thumbnailHtml = '';
+        if (ctype === 'image' && s.thumbnail) {
+          const fmt = (s.image_format || 'PNG').toLowerCase() === 'jpeg' ? 'jpg' : (s.image_format || 'PNG').toLowerCase();
+          thumbnailHtml = `<img class="source-thumbnail" src="data:image/${fmt};base64,${s.thumbnail}" alt="Source image from page ${s.page_number}" />`;
+        }
+
+        return `
+          <div class="source-item">
+            <div class="source-num">${i + 1}</div>
+            <div class="source-details">
+              <div class="source-doc">${escapeHtml(s.document_name)} ${typeLabel}</div>
+              <div class="source-page">Page ${s.page_number}</div>
+              ${thumbnailHtml}
+              <div class="source-snippet">${escapeHtml(s.snippet || '')}</div>
+            </div>
+            <div class="source-score">${(s.score * 100).toFixed(1)}%</div>
+          </div>`;
+      }).join('');
+      return `
+        <div class="sources-accordion" id="sources-${Date.now()}">
+          <div class="sources-toggle" onclick="toggleSources(this.parentElement)">
+            <span>📚 ${sources.length} source${sources.length !== 1 ? 's' : ''} cited</span>
+            <span class="sources-toggle-icon">▾</span>
+          </div>
+          <div class="sources-body">${items}</div>
+        </div>`;
+    }
+
+    function toggleSources(el) { el.classList.toggle('open'); }
+
+    // ── Append User Message ───────────────────────────────────
+    function appendUserMessage(text) {
+      welcomeScreen.style.display = 'none';
+      const row = document.createElement('div');
+      row.className = 'message-row user';
+      row.innerHTML = `
+        <div class="avatar user-avatar">U</div>
+        <div class="message-content">
+          <div class="bubble user-bubble">${escapeHtml(text)}</div>
+          <div class="message-time">${formatTime(new Date())}</div>
+        </div>`;
+      messagesArea.appendChild(row);
+      messagesArea.scrollTop = messagesArea.scrollHeight;
+      return row;
+    }
+
+    // ── Append Typing Indicator ───────────────────────────────
+    function appendTypingIndicator() {
+      const row = document.createElement('div');
+      row.className = 'message-row';
+      row.id = 'typing-row';
+      row.innerHTML = `
+        <div class="avatar ai-avatar">🧠</div>
+        <div class="message-content">
+          <div class="bubble ai-bubble">
+            <div class="typing-indicator">
+              <div class="typing-dot"></div>
+              <div class="typing-dot"></div>
+              <div class="typing-dot"></div>
+            </div>
+          </div>
+        </div>`;
+      messagesArea.appendChild(row);
+      messagesArea.scrollTop = messagesArea.scrollHeight;
+      return row;
+    }
+
+    // ── Append AI Message (full) ──────────────────────────────
+    function appendAIMessage(answer, sources, confidence, lowConf) {
+      const row = document.createElement('div');
+      row.className = 'message-row';
+
+      // Format the answer (bullet list from RAG extractive answer)
+      const formattedAnswer = escapeHtml(answer)
+        .replace(/\n- /g, '\n• ')
+        .replace(/\n/g, '<br>');
+
+      row.innerHTML = `
+        <div class="avatar ai-avatar">🧠</div>
+        <div class="message-content">
+          <div class="bubble ai-bubble">${formattedAnswer}</div>
+          ${confidenceBadge(confidence, lowConf)}
+          ${buildSourcesAccordion(sources)}
+          <div class="message-time">${formatTime(new Date())}</div>
+        </div>`;
+      messagesArea.appendChild(row);
+      messagesArea.scrollTop = messagesArea.scrollHeight;
+    }
+
+    // ── Standard (non-streaming) Send ────────────────────────
+    async function sendStandard(query, documentFilter) {
+      const typing = appendTypingIndicator();
+
+      const body = { query, session_id: SESSION_ID };
+      if (documentFilter) body.document_filter = documentFilter;
+
+      const res  = await fetch('/api/chat/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      typing.remove();
+      appendAIMessage(data.answer, data.sources, data.confidence, data.low_confidence);
+    }
+
+    // ── Streaming Send (SSE) ──────────────────────────────────
+    async function sendStreaming(query, documentFilter) {
+      const typing = appendTypingIndicator();
+
+      const params = new URLSearchParams({ query, session_id: SESSION_ID });
+      if (documentFilter) params.append('document_filter', documentFilter);
+
+      const evtSource = new EventSource(`/api/chat/stream?${params}`);
+
+      // Remove typing, create a streaming bubble
+      let bubbleEl = null;
+      let fullAnswer = '';
+      let firstToken = true;
+
+      evtSource.onmessage = (event) => {
+        const payload = JSON.parse(event.data);
+
+        if (payload.type === 'token') {
+          if (firstToken) {
+            typing.remove();
+            const row = document.createElement('div');
+            row.className = 'message-row';
+            row.innerHTML = `
+              <div class="avatar ai-avatar">🧠</div>
+              <div class="message-content">
+                <div class="bubble ai-bubble" id="streaming-bubble"></div>
+              </div>`;
+            messagesArea.appendChild(row);
+            bubbleEl = document.getElementById('streaming-bubble');
+            firstToken = false;
+          }
+          fullAnswer += payload.content;
+          bubbleEl.innerHTML = escapeHtml(fullAnswer).replace(/\n/g, '<br>');
+          messagesArea.scrollTop = messagesArea.scrollHeight;
+
+        } else if (payload.type === 'done') {
+          evtSource.close();
+          // Replace streaming bubble row with fully formatted message
+          if (bubbleEl) {
+            const streamRow = bubbleEl.closest('.message-row');
+            streamRow.remove();
+          } else {
+            typing.remove();
+          }
+          appendAIMessage(fullAnswer, payload.sources, payload.confidence, payload.low_confidence);
+        }
+      };
+
+      evtSource.onerror = () => {
+        evtSource.close();
+        typing.remove();
+        showToast('Streaming error — falling back to standard mode.', 'error');
+      };
+    }
+
+    // ── Main sendMessage ──────────────────────────────────────
+    async function sendMessage() {
+      const query = queryInput.value.trim();
+      if (!query || isLoading) return;
+
+      isLoading = true;
+      sendBtn.disabled = true;
+      queryInput.value  = '';
+      queryInput.style.height = 'auto';
+
+      const documentFilter = docFilter.value || null;
+      appendUserMessage(query);
+
+      try {
+        if (streamingMode) {
+          await sendStreaming(query, documentFilter);
+        } else {
+          await sendStandard(query, documentFilter);
+        }
+      } catch (err) {
+        document.getElementById('typing-row')?.remove();
+        showToast('Request failed. Is the server running?', 'error');
+      } finally {
+        isLoading  = false;
+        sendBtn.disabled = (Object.keys(documents).length === 0);
+      }
+    }
+
+    // ── Init ─────────────────────────────────────────────────
+    loadDocuments();
+  </script>
+</body>
+</html>

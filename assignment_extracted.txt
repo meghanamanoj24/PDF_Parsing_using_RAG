@@ -1,0 +1,269 @@
+Software  Engineering  Assignment:  PDF  
+Parsing
+ 
+&
+ 
+Intelligent
+ 
+Document
+ 
+Chat
+ 
+Overview  
+The  objective  of  this  assignment  is  to  design  and  implement  a  document  intelligence  system  
+capable
+ 
+of
+ 
+ingesting
+ 
+one
+ 
+or
+ 
+more
+ 
+PDF
+ 
+documents,
+ 
+extracting
+ 
+their
+ 
+contents,
+ 
+and
+ 
+enabling
+ 
+users
+ 
+to
+ 
+interact
+ 
+with
+ 
+those
+ 
+documents
+ 
+through
+ 
+a
+ 
+Retrieval-Augmented
+ 
+Generation
+ 
+(RAG)
+ 
+based
+ 
+conversational
+ 
+interface.
+ 
+This  exercise  is  intended  to  evaluate  your  software  engineering  skills,  system  design  
+decisions,
+ 
+document
+ 
+processing
+ 
+capabilities,
+ 
+and
+ 
+understanding
+ 
+of
+ 
+modern
+ 
+AI-powered
+ 
+retrieval
+ 
+systems.
+ 
+ 
+Requirements  
+PDF  Ingestion  
+The  application  should  support:  
+●  Uploading  a  single  PDF  document.  ●  Uploading  multiple  PDF  documents  in  a  single  session.  ●  Processing  documents  of  varying  sizes  and  layouts.  ●  Supporting  incremental  document  ingestion  without  requiring  previously  processed  
+documents
+ 
+to
+ 
+be
+ 
+re-indexed.
+ 
+ 
+Document  Parsing  
+Extract  as  much  meaningful  information  as  possible  from  each  PDF.  
+This  includes,  where  applicable:  
+●  Text  content  ●  Tables  ●  Page  numbers  ●  Document  metadata  ●  Document  title  
+
+The  extracted  content  should  preserve  the  logical  reading  order  of  the  original  document  as  
+accurately
+ 
+as
+ 
+possible.
+ 
+Please  document  the  parsing  approach  and  explain  the  rationale  behind  the  libraries  or  
+frameworks
+ 
+selected.
+ 
+ 
+Text  Extraction  
+Generate  a  plain  text  ( .txt )  version  for  every  processed  PDF.  
+The  extracted  text  should  be  cleaned  to  improve  downstream  retrieval  quality  by  removing  
+formatting
+ 
+artifacts
+ 
+such
+ 
+as:
+ 
+●  Excessive  whitespace  ●  Broken  line  wrapping  ●  Duplicate  headers  and  footers  (where  possible)  ●  Other  unnecessary  parsing  noise  
+ 
+Text  Chunking  
+Prepare  the  extracted  content  for  semantic  retrieval  by  dividing  it  into  appropriately  sized  
+chunks.
+ 
+Each  chunk  should  retain  sufficient  metadata  to  support  traceability,  including  information  
+such
+ 
+as:
+ 
+●  Document  name  ●  Page  number  ●  Chunk  identifier  ●  Chunk  content  
+The  chunking  strategy  should  be  documented  and  justified.  
+ 
+Embedding  Generation  
+Generate  vector  embeddings  for  all  document  chunks  using  an  embedding  model  of  your  
+choice.
+ 
+The  embeddings  should  be  stored  in  a  vector  database  that  supports  efficient  semantic  
+retrieval.
+ 
+
+Intelligent  Document  Chat  
+Implement  a  conversational  interface  that  allows  users  to  ask  questions  about  the  uploaded  
+documents.
+ 
+The  system  should  retrieve  relevant  information  from  the  indexed  documents  before  
+generating
+ 
+a
+ 
+response.
+ 
+Example  queries  include,  but  are  not  limited  to:  
+●  Summarize  this  document.  ●  What  are  the  key  findings?  ●  Compare  two  uploaded  documents.  ●  Which  document  discusses  a  particular  topic?  ●  Extract  important  dates,  people,  or  organizations.  ●  Answer  factual  questions  based  only  on  the  uploaded  documents.  
+Responses  should  be  grounded  in  the  retrieved  document  content  rather  than  relying  solely  
+on
+ 
+the
+ 
+language
+ 
+model.
+ 
+ 
+Error  Handling  
+The  application  should  handle  invalid  or  unexpected  inputs  gracefully.  
+Examples  include:  
+●  Empty  documents  ●  Corrupted  PDFs  ●  Password-protected  PDFs  ●  Unsupported  document  formats  ●  Duplicate  uploads  
+If  scanned  PDFs  are  supported  through  OCR,  please  describe  the  implementation.  OCR  
+support
+ 
+is
+ 
+considered
+ 
+an
+ 
+enhancement
+ 
+rather
+ 
+than
+ 
+a
+ 
+mandatory
+ 
+requirement.
+ 
+ 
+Technical  Expectations  
+Your  submission  should  demonstrate  thoughtful  engineering  practices,  including:  
+●  Clean  and  modular  architecture  ●  Maintainable  code  structure  ●  Appropriate  abstraction  and  separation  of  concerns  
+
+●  Error  handling  and  logging  ●  Clear  documentation  ●  Well-reasoned  technology  choices  
+Please  include  documentation  describing:  
+●  Overall  system  architecture  ●  PDF  parsing  approach  ●  Text  preprocessing  methodology  ●  Chunking  strategy  ●  Embedding  model  selection  ●  Vector  database  selection  ●  Retrieval  methodology  ●  Prompting  strategy  (if  applicable)  ●  Design  trade-offs  and  known  limitations  
+ 
+Optional  Enhancements  
+The  following  features  are  not  required  but  will  be  considered  positively  if  implemented:  
+●  OCR  support  for  scanned  PDFs  ●  Table  extraction  ●  Image  extraction  ●  Hybrid  search  (keyword  +  semantic  search)  ●  Incremental  indexing  ●  Duplicate  document  detection  ●  Streaming  responses  ●  Conversation  history  ●  Web-based  user  interface  ●  Performance  optimizations  for  large  document  collections  
+ 
+Deliverables  
+Please  submit  the  following:  
+●  Complete  source  code  ●  README  containing  setup  and  execution  instructions  ●  Architecture  diagram  ●  Sample  documents  used  for  testing  ●  Generated  text  output  from  parsed  PDFs  ●  Example  user  queries  and  corresponding  responses  
+
+●  A  short  design  document  explaining  architectural  decisions,  implementation  choices,  
+and
+ 
+trade-offs
+ 
+Notes  
+●  You  are  free  to  choose  the  programming  language,  frameworks,  libraries,  embedding  
+models,
+ 
+vector
+ 
+database,
+ 
+and
+ 
+large
+ 
+language
+ 
+model.
+ ●  Your  implementation  should  prioritize  correctness,  maintainability,  and  scalability  over  
+unnecessary
+ 
+complexity.
+ ●  We  are  interested  not  only  in  the  final  application  but  also  in  your  engineering  
+decisions
+ 
+and
+ 
+your
+ 
+ability
+ 
+to
+ 
+explain
+ 
+the
+ 
+trade-offs
+ 
+behind
+ 
+those
+ 
+decisions.
+ 
+ 
+ 

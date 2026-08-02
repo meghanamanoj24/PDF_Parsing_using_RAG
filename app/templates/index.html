@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upload Documents — Document Intelligence</title>
+  <meta name="description" content="Upload and index PDF documents for AI-powered retrieval and question answering.">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="page-wrapper">
+
+    <!-- Header -->
+    <header class="site-header">
+      <a class="logo" href="/">
+        <span class="logo-icon">🧠</span>
+        <span class="logo-text">DocIntel</span>
+        <span class="logo-badge">RAG</span>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link active" href="/">
+          <span>📂</span> Documents
+        </a>
+        <a class="nav-link" href="/chat">
+          <span>💬</span> Chat
+        </a>
+      </nav>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container">
+
+      <!-- Hero -->
+      <section class="hero">
+        <div class="hero-badge">✦ Local AI · No API Key Required</div>
+        <h1>Document Intelligence</h1>
+        <p>Upload your PDFs and ask questions powered by local RAG — fully private, no data leaves your machine.</p>
+      </section>
+
+      <!-- Upload Card -->
+      <div class="card" id="upload-card">
+        <div class="card-title">
+          <span class="card-title-dot"></span>
+          Upload Documents
+        </div>
+
+        <div class="drop-zone" id="drop-zone">
+          <input type="file" id="file-input" accept=".pdf" multiple aria-label="Select PDF files">
+          <span class="drop-icon">📄</span>
+          <div class="drop-title">Drop PDFs here or click to browse</div>
+          <div class="drop-sub">Supports multiple files · Only .pdf format accepted</div>
+        </div>
+
+        <div class="progress-bar-wrap" id="progress-wrap">
+          <div class="progress-bar" id="progress-bar"></div>
+        </div>
+
+        <div class="upload-actions">
+          <div class="file-preview" id="file-preview">No files selected</div>
+          <button class="btn btn-primary" id="upload-btn" disabled>
+            <span id="upload-btn-icon">⬆️</span>
+            <span id="upload-btn-text">Upload</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Status Output -->
+      <ul class="status-list" id="status-list" style="display:none; margin-bottom:16px;"></ul>
+
+      <!-- Indexed Documents Card -->
+      <div class="card">
+        <div class="card-title">
+          <span class="card-title-dot"></span>
+          Indexed Documents
+          <span id="doc-count" style="margin-left:auto; font-weight:400; font-size:12px; color:var(--text-muted);">Loading…</span>
+        </div>
+        <div class="doc-grid" id="doc-list">
+          <div class="empty-state" id="empty-state">
+            <span class="empty-state-icon">📭</span>
+            <p>No documents indexed yet. Upload some PDFs to get started.</p>
+          </div>
+        </div>
+
+        <div style="margin-top:20px; display:flex; justify-content:flex-end;">
+          <a href="/chat" class="btn btn-primary">
+            💬 Go to Chat →
+          </a>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script>
+    // ── Toast notifications ─────────────────────────────────
+    function showToast(message, type = 'success', duration = 3000) {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      const icon = type === 'success' ? '✅' : '❌';
+      toast.innerHTML = `<span>${icon}</span><span>${message}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateX(20px)';
+        toast.style.transition = 'all 0.3s ease';
+        setTimeout(() => toast.remove(), 300);
+      }, duration);
+    }
+
+    // ── File Input & Drag-and-Drop ─────────────────────────
+    const dropZone  = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const uploadBtn = document.getElementById('upload-btn');
+    const preview   = document.getElementById('file-preview');
+    let selectedFiles = [];
+
+    function updateFilePreview(files) {
+      selectedFiles = Array.from(files);
+      if (selectedFiles.length === 0) {
+        preview.textContent = 'No files selected';
+        uploadBtn.disabled = true;
+      } else if (selectedFiles.length === 1) {
+        preview.textContent = selectedFiles[0].name;
+        uploadBtn.disabled = false;
+      } else {
+        preview.textContent = `${selectedFiles.length} files selected`;
+        uploadBtn.disabled = false;
+      }
+    }
+
+    fileInput.addEventListener('change', () => updateFilePreview(fileInput.files));
+
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragging');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragging'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragging');
+      const files = e.dataTransfer.files;
+      updateFilePreview(files);
+      // Transfer to input so upload logic can read them
+      const dt = new DataTransfer();
+      Array.from(files).forEach(f => dt.items.add(f));
+      fileInput.files = dt.files;
+    });
+
+    // ── Upload Logic ────────────────────────────────────────
+    uploadBtn.addEventListener('click', async () => {
+      if (!fileInput.files.length) return;
+
+      const formData = new FormData();
+      for (const file of fileInput.files) formData.append('files', file);
+
+      // Show progress
+      uploadBtn.disabled = true;
+      document.getElementById('upload-btn-text').textContent = 'Uploading…';
+      document.getElementById('upload-btn-icon').textContent = '⏳';
+      const wrap = document.getElementById('progress-wrap');
+      const bar  = document.getElementById('progress-bar');
+      wrap.classList.add('visible');
+      bar.style.width = '30%';
+
+      try {
+        const res = await fetch('/api/documents/upload', { method: 'POST', body: formData });
+        bar.style.width = '100%';
+        const results = await res.json();
+
+        // Build status list
+        const statusList = document.getElementById('status-list');
+        statusList.style.display = 'block';
+        statusList.innerHTML = '';
+        results.forEach(r => {
+          const li = document.createElement('li');
+          const cls = r.status === 'success' ? 'success' : r.status === 'skipped' ? 'skipped' : 'error';
+          const icon = r.status === 'success' ? '✅' : r.status === 'skipped' ? '⚠️' : '❌';
+          const detail = r.status === 'success'
+            ? `${r.pages} pages · ${r.chunks_created} chunks indexed`
+            : (r.message || '');
+          li.className = `status-item ${cls}`;
+          li.innerHTML = `<span class="status-icon">${icon}</span>
+            <span class="status-text"><strong>${r.filename}</strong><br>
+            <span>${detail}</span></span>`;
+          statusList.appendChild(li);
+
+          if (r.status === 'success') showToast(`"${r.filename}" indexed successfully!`);
+          else if (r.status === 'error') showToast(`Error: ${r.message}`, 'error');
+        });
+
+        // Reset
+        fileInput.value = '';
+        updateFilePreview([]);
+        setTimeout(() => {
+          wrap.classList.remove('visible');
+          bar.style.width = '0';
+        }, 1000);
+
+        loadDocuments();
+      } catch (err) {
+        showToast('Upload failed. Check the server is running.', 'error');
+        wrap.classList.remove('visible');
+      } finally {
+        document.getElementById('upload-btn-text').textContent = 'Upload';
+        document.getElementById('upload-btn-icon').textContent = '⬆️';
+      }
+    });
+
+    // ── Load Documents ──────────────────────────────────────
+    async function loadDocuments() {
+      try {
+        const res  = await fetch('/api/documents/');
+        const docs = await res.json();
+        const entries = Object.entries(docs);
+
+        const docList   = document.getElementById('doc-list');
+        const countEl   = document.getElementById('doc-count');
+        const emptyEl   = document.getElementById('empty-state');
+
+        countEl.textContent = `${entries.length} document${entries.length !== 1 ? 's' : ''}`;
+
+        if (entries.length === 0) {
+          docList.innerHTML = '';
+          docList.appendChild(emptyEl);
+          return;
+        }
+
+        docList.innerHTML = '';
+        entries.forEach(([name, meta]) => {
+          const card = document.createElement('div');
+          card.className = 'doc-card';
+          card.id = `doc-${encodeURIComponent(name)}`;
+          const author = meta.metadata?.author || 'Unknown author';
+          const date   = meta.metadata?.creation_date !== 'None'
+            ? new Date(meta.metadata?.creation_date).getFullYear() || ''
+            : '';
+          card.innerHTML = `
+            <div class="doc-icon">📄</div>
+            <div class="doc-info">
+              <div class="doc-name" title="${name}">${name}</div>
+              <div class="doc-meta">${meta.num_pages} pages · ${author}${date ? ' · ' + date : ''}</div>
+            </div>
+            <div class="doc-actions">
+              <button class="btn btn-ghost btn-sm" onclick="window.location='/chat'">Chat</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteDocument('${encodeURIComponent(name)}', '${name}')">🗑️</button>
+            </div>`;
+          docList.appendChild(card);
+        });
+      } catch (err) {
+        document.getElementById('doc-count').textContent = 'Error loading';
+      }
+    }
+
+    // ── Delete Document ─────────────────────────────────────
+    async function deleteDocument(encodedName, displayName) {
+      if (!confirm(`Delete "${displayName}" from the index?`)) return;
+      try {
+        const res = await fetch(`/api/documents/${encodedName}`, { method: 'DELETE' });
+        if (res.ok) {
+          showToast(`"${displayName}" removed.`);
+          loadDocuments();
+        } else {
+          showToast('Delete failed.', 'error');
+        }
+      } catch {
+        showToast('Could not connect to server.', 'error');
+      }
+    }
+
+    // ── Init ─────────────────────────────────────────────────
+    loadDocuments();
+  </script>
+</body>
+</html>
